@@ -122,7 +122,7 @@ def _parse_xml_sitemap(content: bytes) -> tuple[list[SitemapEntry], list[str]]:
     # partial tree on syntactic chaos) and stdlib ``etree.fromstring``
     # is itself vulnerable to XML attacks (bandit B314). Dropped.
     try:
-        from lxml import etree as lxml_etree  # ty: ignore[unresolved-import]
+        from lxml import etree as lxml_etree  # ty: ignore[missing-module-member]
 
         parser = lxml_etree.XMLParser(recover=True, resolve_entities=False)
         root = lxml_etree.fromstring(content, parser=parser)

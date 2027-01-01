@@ -243,7 +243,7 @@ def parse_feed(content: bytes | str) -> FeedResult:
     if not content.strip():
         return FeedResult(format="unknown", title=None, link=None, description=None, items=())
     # lxml import is deferred so the module is import-safe in pure type-checking.
-    from lxml import etree as lxml_etree  # ty: ignore[unresolved-import]
+    from lxml import etree as lxml_etree  # ty: ignore[missing-module-member]
 
     parser = lxml_etree.XMLParser(
         resolve_entities=False,

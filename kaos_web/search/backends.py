@@ -246,7 +246,7 @@ async def _search_duckduckgo(
 
     # Parse with lxml for robustness
     try:
-        from lxml import etree  # ty: ignore[unresolved-import]
+        from lxml import etree  # ty: ignore[missing-module-member]
 
         parser = etree.HTMLParser()
         tree = etree.fromstring(html.encode(), parser)

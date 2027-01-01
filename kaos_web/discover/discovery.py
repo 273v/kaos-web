@@ -72,8 +72,8 @@ class _SafePattern:
 
     def is_match(self, text: str) -> bool:
         if self._is_rust:
-            return self._inner.is_match(text)  # ty: ignore[unresolved-attribute]
-        return self._inner.search(text) is not None  # ty: ignore[unresolved-attribute]
+            return self._inner.is_match(text)  # ty: ignore[missing-attribute]
+        return self._inner.search(text) is not None  # ty: ignore[missing-attribute]
 
 
 _warned_regex_fallback = False
