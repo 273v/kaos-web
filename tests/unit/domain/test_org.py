@@ -201,7 +201,7 @@ class TestEntityFormPatterns:
     )
     def test_no_match(self, text: str) -> None:
         m = _ENTITY_FORM_PATTERNS.search(text)
-        assert m is None, f"{text!r} should NOT match (got {m.group(0) if m else None!r})"
+        assert m is None, f"{text!r} should NOT match (got {m.group(0)!r})"
 
     def test_alternation_picks_first_winner(self) -> None:
         # `LLC|L.L.C.` ordering: for input "L.L.C." the first alternative

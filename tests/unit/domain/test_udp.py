@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import struct
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import patch
 
@@ -65,7 +65,7 @@ def _patch_datagram_endpoint(
     error: Exception | None = None,
     factory_raises: Exception | None = None,
     sleep_before_response: float = 0.0,
-) -> Iterator[_FakeTransport]:
+) -> Generator[_FakeTransport]:
     """Patch the running loop's ``create_datagram_endpoint`` for one test.
 
     Why patch the loop instance and not ``asyncio.AbstractEventLoop``? Each

@@ -8,7 +8,7 @@ from pathlib import Path
 # readability_experiments is a research script, not a production module
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from readability_experiments import (  # ty: ignore[unresolved-import]
+from readability_experiments import (  # ty: ignore[import-not-found]
     FEATURE_GROUPS,
     FEATURE_ORDER,
     LogisticRegressionModel,

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Minimum versions raised past known vulnerabilities: `lxml>=6.1.0`, and
+  `dnspython>=2.9.2` in the `[dns]` extra. The lock file also moves to
+  fixed releases of `certifi` and `pyjwt`.
+
 ### Added
 
 - `html_to_document(..., boilerplate=...)` and `kaos_web.extract.text_fingerprint`.

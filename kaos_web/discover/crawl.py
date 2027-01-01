@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import time
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
@@ -274,7 +274,7 @@ def _same_domain(url: str, base_domain: str) -> bool:
 async def _open_fetcher(
     use_browser: bool | None,
     config: HttpClientConfig,
-) -> AsyncIterator[_Fetcher]:
+) -> AsyncGenerator[_Fetcher]:
     """Yield an async ``fetch(WebRequest) -> WebResponse`` callable.
 
     Routes through ``BrowserClient`` when the Playwright-default
