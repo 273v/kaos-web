@@ -178,6 +178,11 @@ Markdown/link sanity check.
   public API, CLI, MCP schema, package metadata, fixtures, or
   release artifacts changed.
 - User-visible behavior changes need a `CHANGELOG.md` entry.
+- Keep changelog entries, commit messages, and pull request text short and
+  general: state the underlying issue and the rule now applied, in a few
+  lines. Do not narrate the downstream case that exposed it, name downstream
+  projects, sites, or people, or quote figures from a private corpus. A fix
+  should solve the general problem, not the example that revealed it.
 - Releases require green formatting, linting, typing, tests, build,
   strict metadata check, and a fresh install smoke test as described
   in the standards.
