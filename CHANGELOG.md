@@ -28,7 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gains a keyword-only `reject` predicate. Without `boilerplate` nothing
   changes.
 
+### Changed
+
+- Main-content extraction includes the page's primary heading. When the
+  chosen region holds no `<h1>`, the block holding it and the blocks between
+  it and the region are added; navigation, footers, asides and forms are not.
+  Turn off with `include_heading=False`; not applied at `content_scope <= 0.05`.
+
 ### Fixed
+
+- Modal dialogs, cookie / consent containers and hidden navigation menus are
+  excluded before main-content scoring, so a site-wide overlay is no longer
+  returned as the page's content. Content that is merely hidden (accordion
+  bodies, tab panels) is kept. Turn off with `remove_overlays=False`.
+- `content_scope` is documented as it behaves: three bands (core region,
+  core plus peers, parent container), and no effect on fallback regions.
 
 - `html_to_document()` keeps a table or list whole when the learned
   extractor returns it as the content region. The region was walked child

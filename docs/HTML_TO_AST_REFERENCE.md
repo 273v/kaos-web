@@ -319,11 +319,99 @@ reach past the content and report precision falls from 95.6% to 93.7%. Two is
 the smallest bound that buys the whole gain, and the ceiling is what stops the
 walk on a page deep enough not to hit `<main>` or `<body>` first.
 
-What is *not* recovered is the page title, which sits further up still and below
-the peer floor. That is correct: `html_to_document` reads the title from
-`<title>` into `DocumentMetadata`, so merging the title block would duplicate it.
+The page title sits further up still and below the peer floor, so the peer
+merge does not reach it. It is added separately as the primary heading (edge
+case 17).
 
 **Fixture**: `tests/fixtures/readability/cms_block_layout.html`.
+
+### 16. Overlays: Modal Dialogs, Consent Banners, Hidden Menus
+
+```html
+<body>
+  <div id="content">... the page ...</div>
+  <div class="modal" id="policy" aria-hidden="true">
+    <div role="dialog" aria-modal="true">... a long policy text ...</div>
+  </div>
+</body>
+```
+
+A site-wide modal is markup on every page and is often the longest text on it,
+so region scoring selects it. Overlays are excluded before a region is chosen
+(`find_hidden_overlays` in `kaos_web/extract/readability.py`):
+
+| Removed | Where |
+|---|---|
+| Cookie / consent containers (vendor and role names at the start of the id or a class token) | anywhere |
+| Dialogs: `role="dialog"` / `"alertdialog"`, `aria-modal="true"`, `<dialog>` without `open` | outside `<main>`, `[role=main]`, `<article>` |
+| Hidden **and** named like an overlay (modal, popup, lightbox, drawer, ...) | outside `<main>`, `[role=main]`, `<article>` |
+| Hidden `<nav>` / `role="navigation"` / `role="menu"` | outside `<main>`, `[role=main]`, `<article>` |
+
+"Hidden" means `aria-hidden="true"`, the `hidden` attribute (not
+`hidden="until-found"`), or inline `display:none` / `visibility:hidden`.
+Stylesheets are not consulted.
+
+**Hidden alone is not a reason to remove.** Accordion and "read more" bodies,
+inactive tab panels and server-streamed segments (`<div hidden id="S:0">`) are
+hidden the same way and hold real content, so a hidden subtree needs a second
+sign that it is an overlay. An element that holds the declared content is never
+removed, and nothing is removed when that would leave under 200 characters.
+
+The learned extractor scores every node with the overlays still in the tree and
+removes them afterwards: several features depend on a node's position among all
+candidates, and the other nodes must score as they did before.
+
+**Option**: `remove_overlays=False` on `html_to_document`, `extract_content_l3`
+and `extract_content`.
+
+### 17. The Primary Heading Sits Outside the Chosen Region
+
+```html
+<div id="content">
+  <div class="page-header"><h1>Title</h1><p>Sub-title</p></div>
+  <div class="container"><div class="body">... long prose ...</div></div>
+</div>
+```
+
+Region scoring rewards long prose, so the region is the body text and the
+block holding the `<h1>` is left out. `with_primary_heading` widens the region
+to the nearest ancestor `A` that holds both, along the path between them only:
+
+- the **heading block**: the child of `A` that holds the `<h1>`, narrowed
+  toward the `<h1>` while it overlaps the region, holds `<nav>` / `<footer>` /
+  `<aside>` / `<form>`, exceeds 1,500 characters or 12 page links, or repeats
+  the region's text;
+- the children of `A` **between** the heading block and the region, except
+  navigation, footers, asides, forms, blocks named like page chrome, link
+  menus, large blocks with almost no running text (filter facets), and
+  second copies of the heading or of text already chosen;
+- the region.
+
+The heading is the `<h1>` nearest the region. An `<h1>` inside `<nav>` /
+`<footer>` / `<aside>`, or one that only links to the site root, is not a page
+heading. Nothing is added when the region already holds an `<h1>`, when it is
+made of table rows or list items, or when the heading follows the region.
+A `<header>` on the path to the added heading is renamed `<div>` so the walker
+does not drop it as page chrome.
+
+`html_to_document` judges the region's size (the 50-word fallback guard)
+without the added blocks.
+
+**Option**: `include_heading=False`. Not applied at `content_scope <= 0.05`.
+
+### 18. What `content_scope` Does
+
+| `content_scope` | Region |
+|---|---|
+| `<= 0.05` | the core region alone |
+| between | the core region, up to two peer regions, the heading block |
+| `>= 0.95` | the core region's parent container, the heading block |
+
+The value also sets the score thresholds used to find the core region, so two
+values in the same band can still differ. It has no effect when the region
+comes from a fallback: the declared `<main>`, heuristic readability, a semantic
+container or the whole body. Pages with one dominant region give the same
+output at every value in a band.
 
 ---
 
