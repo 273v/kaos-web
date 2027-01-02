@@ -8,10 +8,15 @@ covering articles, directories, search results, dockets, and listings.
 No ML runtime dependency — inference is a dot product + sigmoid (~1 μs/node).
 Weights are baked in as constants from the training run.
 
-The ``content_scope`` parameter (0.0-1.0) controls extraction breadth:
-strict scopes favor the most specific strong content region, middle scopes
-merge in related peer regions, and permissive scopes can promote to a
-broader parent wrapper when that yields a better page-level slice.
+The ``content_scope`` parameter (0.0-1.0) controls extraction breadth, in
+three bands: ``<= 0.05`` returns the core region alone, ``>= 0.95`` returns
+the core region's parent container, and values in between merge up to two
+peer regions into the core region. The value also sets the score thresholds
+used to find the core region. Outside the strict band the block holding the
+page's ``<h1>`` is added when the region lacks one.
+
+Modal dialogs, consent banners and hidden menus take no part in the
+selection; see ``find_hidden_overlays``.
 
 "Peer" means a region under a shared ancestor, not only a literal sibling.
 A page whose content is split across sibling block wrappers -- which is
@@ -45,7 +50,10 @@ from kaos_web.extract.readability import (
     _link_density,
     _tag_weight,
     _text_content,
+    _wrap_parts,
     document_body,
+    find_hidden_overlays,
+    with_primary_heading,
 )
 
 # ---------------------------------------------------------------------------
@@ -657,6 +665,8 @@ def extract_content_l3(
     content_scope: float = 0.5,
     *,
     reject: Callable[[HtmlElement], bool] | None = None,
+    remove_overlays: bool = True,
+    include_heading: bool = True,
 ) -> HtmlElement | None:
     """Extract main content using the Level 3 learned model.
 
@@ -671,6 +681,17 @@ def extract_content_l3(
         reject: Optional predicate; candidate regions for which it returns
             True (for example known site boilerplate) are never selected.
             Returns ``None`` when every candidate region is rejected.
+        remove_overlays: Remove modal dialogs, consent banners and hidden
+            menus before scoring; see
+            :func:`kaos_web.extract.readability.remove_hidden_overlays`.
+            Hidden content that is not an overlay (accordion bodies, tab
+            panels) is kept either way.
+        include_heading: When the selected region holds no ``<h1>``, add
+            the block that holds the page's ``<h1>`` and the blocks between
+            it and the region; see
+            :func:`kaos_web.extract.readability.with_primary_heading`.
+            Not applied at ``content_scope <= 0.05``, which returns the
+            core region alone.
 
     Returns:
         Content element subtree, or ``None`` if no content found.
@@ -692,11 +713,24 @@ def extract_content_l3(
     # Step 1: Strip non-content tags.
     _strip_non_content_tags(body)
 
+    # Overlays (modal dialogs, consent banners, hidden menus) take no part
+    # in the selection. They are found now and removed only after scoring:
+    # several features depend on a node's position among all candidates, and
+    # every other node must score exactly as it did with the overlay in the
+    # page, so that a page whose region was right does not get another one.
+    overlays = find_hidden_overlays(body) if remove_overlays else []
+    # Kept in a list: an lxml element's id() is only stable while a
+    # reference to it is alive.
+    overlay_nodes = [el for overlay in overlays for el in overlay.iter()]
+    overlay_ids = {id(el) for el in overlay_nodes}
+
     # Step 2: Collect candidate elements and pre-compute text densities.
     candidates: list[HtmlElement] = [
         el for el in body.iter() if isinstance(el.tag, str) and el.tag in _CANDIDATE_TAGS
     ]
     if not candidates:
+        for overlay in overlays:
+            overlay.drop_tree()
         return body if _inner_text_length(body) > 50 else None
 
     candidate_ids: set[int] = set()
@@ -712,6 +746,8 @@ def extract_content_l3(
     scored: list[tuple[HtmlElement, float]] = []
     total = len(candidates)
     for idx, el in enumerate(candidates):
+        if id(el) in overlay_ids:
+            continue
         features = _extract_features(
             el,
             candidate_densities=candidate_densities,
@@ -721,6 +757,9 @@ def extract_content_l3(
         )
         score = _score_vector(features)
         scored.append((el, score))
+
+    for overlay in overlays:
+        overlay.drop_tree()
 
     # Step 4: Aggregate node scores into region candidates.
     node_threshold = _node_content_threshold(content_scope)
@@ -741,25 +780,21 @@ def extract_content_l3(
     # toward a strong descendant when it captures nearly the same content signal.
     best_el, best_aggregate = _select_core_region(regions, content_scope=content_scope)
 
-    # At maximum scope, promote back to the parent wrapper when possible.
     if content_scope >= 0.95:
+        # At maximum scope, promote back to the parent wrapper when possible.
         parent = best_el.getparent()
-        return parent if parent is not None and parent.tag != "body" else best_el
+        selected = [parent if parent is not None and parent.tag != "body" else best_el]
+    elif content_scope <= 0.05:
+        # At minimum scope, just the refined core region.
+        selected = [best_el]
+    else:
+        # Middle scopes: merge a few strong peer regions around the core.
+        selected = _select_peer_regions(
+            best_el, best_aggregate, regions, content_scope=content_scope
+        )
 
-    # At minimum scope, return just the refined core region.
-    if content_scope <= 0.05:
-        return best_el
-
-    # Middle scopes: merge a few strong peer regions under the same parent.
-    siblings = _select_peer_regions(best_el, best_aggregate, regions, content_scope=content_scope)
-    if len(siblings) == 1:
-        return siblings[0]
-
-    wrapper = lxml_html.fragment_fromstring("<div></div>", create_parent=False)
-    for sib in siblings:
-        sib_parent = sib.getparent()
-        if sib_parent is not None:
-            sib_parent.remove(sib)
-        wrapper.append(sib)
-
-    return wrapper
+    # The strict scope stays strict: the one core region, nothing added.
+    chosen = len(selected)
+    if include_heading and content_scope > 0.05:
+        selected = with_primary_heading(selected, body)
+    return _wrap_parts(selected, added=len(selected) - chosen)

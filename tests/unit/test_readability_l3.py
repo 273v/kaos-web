@@ -291,16 +291,29 @@ class TestCmsBlockLayout:
         assert "Fast Facts" in text
         assert "Recommendations for Executive Action" in text
 
-    def test_the_title_block_is_not_reached_and_does_not_need_to_be(self, cms_html: str) -> None:
-        """The page title sits four levels up, outside the merge, and below the
-        peer floor besides. That is deliberate: ``html_to_document`` reads the
-        title from ``<title>`` into ``DocumentMetadata``, so pulling the title
-        block into the body would duplicate it rather than recover it."""
+    def test_the_title_block_is_added_as_the_primary_heading(self, cms_html: str) -> None:
+        """The page title sits four levels up, outside the peer merge and
+        below the peer floor. It used to be left out on the grounds that
+        ``html_to_document`` reads ``<title>`` into ``DocumentMetadata``. But
+        ``<title>`` is not the ``<h1>`` (here it carries the site name), and
+        the document body then starts without its heading. The block holding
+        the ``<h1>`` is now added once; ``include_heading=False`` and the
+        strict scope return the region without it."""
         from kaos_web.extract.html_to_ast import html_to_document
 
         result = extract_content_l3(cms_html, content_scope=0.5)
         assert result is not None
-        assert "Additional Collaboration Could Reduce" not in (result.text_content() or "")
+        text = result.text_content() or ""
+        assert text.count("Additional Collaboration Could Reduce") == 1
+        assert text.index("Additional Collaboration Could Reduce") < text.index("Fast Facts")
+
+        for bare in (
+            extract_content_l3(cms_html, include_heading=False),
+            extract_content_l3(cms_html, content_scope=0.0),
+        ):
+            assert bare is not None
+            assert "Additional Collaboration Could Reduce" not in (bare.text_content() or "")
+
         assert html_to_document(cms_html).metadata.title == (
             "Regional Development Oversight | Example Agency"
         )

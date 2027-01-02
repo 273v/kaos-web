@@ -33,7 +33,13 @@ from kaos_content.parsers.html import (
     process_element,
 )
 from kaos_core.logging import get_logger
-from kaos_web.extract.readability import document_body
+from kaos_web.extract.readability import (
+    _wrap_parts,
+    document_body,
+    region_word_count,
+    remove_hidden_overlays,
+    with_primary_heading,
+)
 from kaos_web.extract.readability import extract_content as readability_extract
 from kaos_web.extract.readability_l3 import extract_content_l3
 
@@ -78,6 +84,20 @@ def _find_semantic_container(body: HtmlElement) -> HtmlElement | None:
             return articles[0]
 
     return None
+
+
+def _parse_page(html_content: str, *, remove_overlays: bool) -> HtmlElement:
+    """Parse the whole page for the fallback regions (declared main, body).
+
+    Overlays are removed here too, so that a fallback to ``<body>`` does not
+    bring back the modal dialog the extractors were told to ignore.
+    """
+    doc = lxml_html.document_fromstring(html_content)
+    if remove_overlays:
+        body = document_body(doc)
+        if body is not None:
+            remove_hidden_overlays(body)
+    return doc
 
 
 def _word_trigrams(text: str) -> set[tuple[str, ...]]:
@@ -264,6 +284,8 @@ def html_to_document(
     strip_xbrl: bool | None = None,
     pre_content_mode: str = "code",
     boilerplate: Collection[str] | None = None,
+    remove_overlays: bool = True,
+    include_heading: bool = True,
 ) -> ContentDocument:
     """Convert HTML to a ContentDocument AST.
 
@@ -272,9 +294,16 @@ def html_to_document(
         url: Source URL for provenance and relative URL resolution.
         extract_content: If True, run content extraction first.
             If False, convert the entire HTML body.
-        content_scope: Extraction breadth from 0.0 (strict, article-only)
-            to 1.0 (permissive, include more surrounding content).
-            Default 0.5. Only applies when ``extract_content=True``.
+        content_scope: Extraction breadth from 0.0 (strict) to 1.0
+            (permissive). Default 0.5. At ``<= 0.05`` the single core
+            region is returned alone; at ``>= 0.95`` its parent container;
+            in between, the core region with up to two peer regions. The
+            value also sets the score thresholds for the core region. It
+            has no effect when the region comes from a fallback (declared
+            ``<main>``, heuristic readability, semantic container, whole
+            body), and a page with one dominant region gives the same
+            output across a band. Only applies when
+            ``extract_content=True``.
         strip_xbrl: If ``True``, preprocess the HTML to strip Inline
             XBRL (iXBRL) markup before parsing.  If ``None``
             (default), auto-detect XBRL and strip if present.  If
@@ -308,6 +337,22 @@ def html_to_document(
             source used is recorded in ``metadata.extra["region_source"]``
             (``"l3"``, ``"main"``, ``"readability"``, ``"semantic"`` or
             ``"body"``) whenever ``boilerplate`` is given.
+        remove_overlays: Remove modal dialogs, cookie / consent banners
+            and hidden navigation menus before a region is chosen
+            (default). A site-wide policy or contact modal is otherwise
+            often the longest text on the page and is returned as its
+            main content. Dialogs (``role="dialog"``, ``aria-modal``,
+            closed ``<dialog>``) and hidden elements named like an
+            overlay are removed only outside ``<main>`` / ``<article>``;
+            content that is merely hidden (accordion bodies, tab panels,
+            "read more" text) is always kept. See
+            :func:`kaos_web.extract.readability.remove_hidden_overlays`.
+        include_heading: When the chosen region holds no ``<h1>``, add
+            the block that holds the page's ``<h1>`` (with the sub-title
+            and contact links beside it) and the blocks between it and
+            the region (default). Site navigation, footers, asides and
+            forms are never added. Set ``False`` for the bare region. See
+            :func:`kaos_web.extract.readability.with_primary_heading`.
 
     Returns:
         ContentDocument with Block/Inline AST nodes and provenance.
@@ -338,7 +383,13 @@ def html_to_document(
 
     # Try Level 3 learned model first, fall back to heuristic readability.
     try:
-        root = extract_content_l3(html_content, content_scope=content_scope, reject=reject)
+        root = extract_content_l3(
+            html_content,
+            content_scope=content_scope,
+            reject=reject,
+            remove_overlays=remove_overlays,
+            include_heading=include_heading,
+        )
     except Exception as exc:
         logger.debug("html_to_ast: fallback from L3 extraction to L3 retry/heuristic: %s", exc)
         root = None
@@ -347,7 +398,13 @@ def html_to_document(
     # before falling back to the heuristic (which ignores content_scope).
     if root is None and content_scope < 0.4:
         try:
-            root = extract_content_l3(html_content, content_scope=0.5, reject=reject)
+            root = extract_content_l3(
+                html_content,
+                content_scope=0.5,
+                reject=reject,
+                remove_overlays=remove_overlays,
+                include_heading=include_heading,
+            )
         except Exception as exc:
             logger.debug(
                 "html_to_ast: fallback from L3 retry (scope=0.5) to heuristic readability: %s",
@@ -355,10 +412,20 @@ def html_to_document(
             )
 
     if root is None:
-        root = readability_extract(html_content)
         region_source = "readability"
-        if root is not None and reject is not None and reject(root):
-            root = None
+        if reject is not None:
+            # The boilerplate test is on the bare region: with the heading
+            # block added its text no longer equals the known fingerprint.
+            bare = readability_extract(
+                html_content, remove_overlays=remove_overlays, include_heading=False
+            )
+            rejected = bare is None or reject(bare)
+        else:
+            rejected = False
+        if not rejected:
+            root = readability_extract(
+                html_content, remove_overlays=remove_overlays, include_heading=include_heading
+            )
 
     # Guard: the page declares its main region (``<main>`` or
     # ``role="main"``) and the extracted region lies outside it -- the
@@ -366,7 +433,7 @@ def html_to_document(
     # declared region instead.
     if root is not None:
         try:
-            full_doc = lxml_html.document_fromstring(html_content)
+            full_doc = _parse_page(html_content, remove_overlays=remove_overlays)
         except Exception as exc:
             logger.debug("html_to_ast: declared-main check skipped: %s", exc)
             full_doc = None
@@ -383,10 +450,12 @@ def html_to_document(
     # Guard: if extraction returned a suspiciously small fragment,
     # fall back to semantic container extraction.
     if root is not None:
-        readability_words = len((root.text_content() or "").split())
+        # The region is judged without the heading block added to it: a
+        # heading does not turn a fragment into the page's content.
+        readability_words = region_word_count(root)
         if readability_words < _MIN_READABILITY_WORDS and full_doc is None:
             try:
-                full_doc = lxml_html.document_fromstring(html_content)
+                full_doc = _parse_page(html_content, remove_overlays=remove_overlays)
             except Exception as exc:
                 logger.debug(
                     "html_to_ast: fallback from semantic container parsing to body: %s",
@@ -410,7 +479,7 @@ def html_to_document(
         root = None
         if full_doc is None:
             try:
-                full_doc = lxml_html.document_fromstring(html_content)
+                full_doc = _parse_page(html_content, remove_overlays=remove_overlays)
             except Exception as exc:
                 logger.debug("html_to_ast: boilerplate fallback parse failed: %s", exc)
                 full_doc = None
@@ -421,11 +490,19 @@ def html_to_document(
         else:
             region_source = "body"
 
+    # A fallback region taken from the whole page (declared main, semantic
+    # container) gets the page's heading block like an extracted region.
+    if include_heading and root is not None and region_source in ("main", "semantic"):
+        full_body = document_body(full_doc) if full_doc is not None else None
+        if full_body is not None and root is not full_body:
+            widened = with_primary_heading([root], full_body)
+            root = _wrap_parts(widened, added=len(widened) - 1)
+
     if root is None:
         # Parse full document and use <body>.
         if full_doc is None:
             try:
-                full_doc = lxml_html.document_fromstring(html_content)
+                full_doc = _parse_page(html_content, remove_overlays=remove_overlays)
             except Exception as exc:
                 logger.debug(
                     "html_to_ast: fallback from full-body parsing to empty document: %s",
